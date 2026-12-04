@@ -1,0 +1,136 @@
+name: Allwinner D1
+
+on:
+  push:
+    branches:
+      - feature/allwinner-d1
+  workflow_dispatch:
+
+concurrency:
+  group: allwinner-d1-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # Kernel release the board device trees for the boot tests come from
+  LINUX_TAG: v6.12
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    outputs:
+      package: ${{ steps.package.outputs.name }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential ninja-build pkg-config python3-venv flex bison \
+            libglib2.0-dev libpixman-1-dev libslirp-dev libfdt-dev
+
+      - name: Configure
+        run: |
+          mkdir build
+          cd build
+          ../configure --target-list=riscv64-softmmu \
+            --prefix=/opt/qemu-allwinner-d1 --disable-docs
+
+      - name: Build
+        run: make -C build -j"$(nproc)"
+
+      - name: Package
+        id: package
+        run: |
+          name="qemu-allwinner-d1-${GITHUB_SHA::7}-linux-x86_64"
+          make -C build install DESTDIR="$PWD/stage"
+          strip stage/opt/qemu-allwinner-d1/bin/*
+          tar -C stage/opt -czf "$name.tar.gz" \
+            --transform "s,^qemu-allwinner-d1,$name," qemu-allwinner-d1
+          sha256sum "$name.tar.gz" > "$name.tar.gz.sha256"
+          echo "name=$name" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: package
+          path: ${{ steps.package.outputs.name }}.tar.gz*
+          if-no-files-found: error
+
+  test:
+    needs: build
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: .github
+
+      - name: Install test dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            device-tree-compiler libglib2.0-0t64 libpixman-1-0 libslirp0 libfdt1
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: package
+
+      # Test the packaged build, so a broken package fails here too
+      - name: Unpack
+        run: |
+          mkdir qemu
+          tar -C qemu --strip-components=1 \
+            -xzf "${{ needs.build.outputs.package }}.tar.gz"
+          if ldd qemu/bin/qemu-system-riscv64 | grep 'not found'; then
+            exit 1
+          fi
+
+      - name: Build the D1 board device trees
+        run: |
+          git clone -q --depth 1 --branch "$LINUX_TAG" --filter=blob:none \
+            --sparse https://github.com/torvalds/linux.git linux
+          git -C linux sparse-checkout set --no-cone \
+            /arch/riscv/boot/dts/allwinner /arch/arm/boot/dts/allwinner \
+            /include/dt-bindings /include/uapi/linux/input-event-codes.h
+          mkdir dtbs
+          for dts in linux/arch/riscv/boot/dts/allwinner/sun20i-d1*.dts; do
+            cpp -nostdinc -undef -D__DTS__ -x assembler-with-cpp \
+              -I linux/include -I linux/arch/riscv/boot/dts/allwinner "$dts" |
+              dtc -q -I dts -O dtb -o "dtbs/$(basename "$dts" .dts).dtb" -
+          done
+
+      - name: Test the allwinner-d1 machine
+        run: |
+          .github/scripts/test-allwinner-d1.sh \
+            qemu/bin/qemu-system-riscv64 dtbs/*.dtb
+
+  release:
+    needs: [build, test]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: package
+
+      - name: Create release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PACKAGE: ${{ needs.build.outputs.package }}
+        run: |
+          tag="allwinner-d1-$(date -u +%Y%m%d)-${GITHUB_SHA::7}"
+          cat > notes.md <<EOF
+          QEMU with the Allwinner D1 machine, built from
+          \`${GITHUB_REF_NAME}\` at ${GITHUB_SHA}.
+
+          Built on Ubuntu 24.04 x86_64; needs glib, pixman, libslirp and
+          libfdt at runtime. Unpack anywhere and run, for example:
+
+          \`\`\`
+          bin/qemu-system-riscv64 -M allwinner-d1 -nographic \\
+              -drive if=sd,format=raw,file=d1-board.img
+          \`\`\`
+          EOF
+          gh release create "$tag" "$PACKAGE.tar.gz" "$PACKAGE.tar.gz.sha256" \
+            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --title "QEMU Allwinner D1 ($tag)" --notes-file notes.md
