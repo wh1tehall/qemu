@@ -325,6 +325,16 @@ static void write_descriptor(AwSdHostState *s, hwaddr desc_addr,
                      MEMTXATTRS_UNSPECIFIED);
 }
 
+static hwaddr allwinner_sdhost_dma_addr(AwSdHostState *s, uint32_t addr)
+{
+    AwSdHostClass *klass = AW_SDHOST_GET_CLASS(s);
+
+    if (klass->dma_addr_shift) {
+        return (hwaddr)addr << klass->dma_addr_shift;
+    }
+    return addr & DESC_SIZE_MASK;
+}
+
 static uint32_t allwinner_sdhost_process_desc(AwSdHostState *s,
                                               hwaddr desc_addr,
                                               TransferDescriptor *desc,
@@ -361,7 +371,7 @@ static uint32_t allwinner_sdhost_process_desc(AwSdHostState *s,
         /* Write to SD bus */
         if (is_write) {
             dma_memory_read(&s->dma_as,
-                            (desc->addr & DESC_SIZE_MASK) + num_done, buf,
+                            allwinner_sdhost_dma_addr(s, desc->addr) + num_done, buf,
                             buf_bytes, MEMTXATTRS_UNSPECIFIED);
             sdbus_write_data(&s->sdbus, buf, buf_bytes);
 
@@ -369,7 +379,7 @@ static uint32_t allwinner_sdhost_process_desc(AwSdHostState *s,
         } else {
             sdbus_read_data(&s->sdbus, buf, buf_bytes);
             dma_memory_write(&s->dma_as,
-                             (desc->addr & DESC_SIZE_MASK) + num_done, buf,
+                             allwinner_sdhost_dma_addr(s, desc->addr) + num_done, buf,
                              buf_bytes, MEMTXATTRS_UNSPECIFIED);
         }
         num_done += buf_bytes;
@@ -385,7 +395,7 @@ static uint32_t allwinner_sdhost_process_desc(AwSdHostState *s,
 static void allwinner_sdhost_dma(AwSdHostState *s)
 {
     TransferDescriptor desc;
-    hwaddr desc_addr = s->desc_base;
+    hwaddr desc_addr = allwinner_sdhost_dma_addr(s, s->desc_base);
     bool is_write = (s->command & SD_CMDR_WRITE);
     uint32_t bytes_done = 0;
 
@@ -418,7 +428,7 @@ static void allwinner_sdhost_dma(AwSdHostState *s)
         if (desc.status & DESC_STATUS_LAST) {
             break;
         } else {
-            desc_addr = desc.next;
+            desc_addr = allwinner_sdhost_dma_addr(s, desc.next);
         }
     }
 
@@ -939,6 +949,16 @@ static void allwinner_sdhost_sun50i_a64_emmc_class_init(ObjectClass *klass,
     sc->can_calibrate = true;
 }
 
+static void allwinner_sdhost_sun20i_d1_class_init(ObjectClass *klass,
+                                                  const void *data)
+{
+    AwSdHostClass *sc = AW_SDHOST_CLASS(klass);
+    sc->max_desc_size = 8 * KiB;
+    sc->is_sun4i = false;
+    sc->can_calibrate = true;
+    sc->dma_addr_shift = 2;
+}
+
 static const TypeInfo allwinner_sdhost_info = {
     .name          = TYPE_AW_SDHOST,
     .parent        = TYPE_SYS_BUS_DEVICE,
@@ -973,6 +993,12 @@ static const TypeInfo allwinner_sdhost_sun50i_a64_emmc_info = {
     .class_init    = allwinner_sdhost_sun50i_a64_emmc_class_init,
 };
 
+static const TypeInfo allwinner_sdhost_sun20i_d1_info = {
+    .name          = TYPE_AW_SDHOST_SUN20I_D1,
+    .parent        = TYPE_AW_SDHOST,
+    .class_init    = allwinner_sdhost_sun20i_d1_class_init,
+};
+
 static const TypeInfo allwinner_sdhost_bus_info = {
     .name = TYPE_AW_SDHOST_BUS,
     .parent = TYPE_SD_BUS,
@@ -987,6 +1013,7 @@ static void allwinner_sdhost_register_types(void)
     type_register_static(&allwinner_sdhost_sun5i_info);
     type_register_static(&allwinner_sdhost_sun50i_a64_info);
     type_register_static(&allwinner_sdhost_sun50i_a64_emmc_info);
+    type_register_static(&allwinner_sdhost_sun20i_d1_info);
     type_register_static(&allwinner_sdhost_bus_info);
 }
 

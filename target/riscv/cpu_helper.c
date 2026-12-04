@@ -1310,6 +1310,13 @@ static int get_physical_address(CPURISCVState *env, hwaddr *physical,
     bool svadu = riscv_cpu_cfg(env)->ext_svadu;
     bool adue = svadu ? env->menvcfg & MENVCFG_ADUE : !svade;
     bool svrsw60t59b = riscv_cpu_cfg(env)->ext_svrsw60t59b;
+    /*
+     * T-Head extended memory attributes. They only affect cacheability
+     * and ordering, so they are stripped here and preserved on write-back.
+     */
+    bool maee = riscv_cpu_cfg(env)->ext_xtheadmaee &&
+                riscv_cpu_sxl(env) != MXL_RV32;
+    target_ulong pte_maee = 0;
 
     if (first_stage && two_stage && env->virt_enabled) {
         pbmte = pbmte && (env->henvcfg & HENVCFG_PBMTE);
@@ -1371,6 +1378,11 @@ static int get_physical_address(CPURISCVState *env, hwaddr *physical,
             pte = address_space_ldl(cs->as, pte_addr, attrs, &res);
         } else {
             pte = address_space_ldq(cs->as, pte_addr, attrs, &res);
+        }
+
+        if (maee) {
+            pte_maee = pte & PTE_XTHEADMAEE;
+            pte &= ~PTE_XTHEADMAEE;
         }
 
         if (res != MEMTX_OK) {
@@ -1624,10 +1636,11 @@ static int get_physical_address(CPURISCVState *env, hwaddr *physical,
                 old_pte = qatomic_cmpxchg((uint32_t *)pte_pa, cpu_to_le32(pte), cpu_to_le32(updated_pte));
                 old_pte = le32_to_cpu(old_pte);
             } else {
-                old_pte = qatomic_cmpxchg(pte_pa, cpu_to_le64(pte), cpu_to_le64(updated_pte));
+                old_pte = qatomic_cmpxchg(pte_pa, cpu_to_le64(pte | pte_maee),
+                                          cpu_to_le64(updated_pte | pte_maee));
                 old_pte = le64_to_cpu(old_pte);
             }
-            if (old_pte != pte) {
+            if (old_pte != (pte | pte_maee)) {
                 goto restart;
             }
             pte = updated_pte;

@@ -272,6 +272,11 @@ struct CPUArchState {
 #endif
 
     target_ulong priv;
+#ifndef CONFIG_USER_ONLY
+    /* T-Head vendor CSR storage, see th_csr.c */
+#define TH_CSR_SLOTS 64
+    target_ulong th_csrs[TH_CSR_SLOTS];
+#endif
     /* CSRs for execution environment configuration */
     uint64_t menvcfg;
     target_ulong senvcfg;

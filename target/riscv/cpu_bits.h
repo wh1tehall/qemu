@@ -738,6 +738,8 @@ typedef enum {
 #define PTE_RESERVED(svrsw60t59b)    \
     (svrsw60t59b ? 0x07C0000000000000ULL : 0x1FC0000000000000ULL) /* Reserved bits */
 #define PTE_ATTR            (PTE_N | PTE_PBMT) /* All attributes bits */
+/* T-Head MAEE memory attributes: SO, C, B, SH, SE (bits 63-59) */
+#define PTE_XTHEADMAEE      0xf800000000000000ULL
 
 /* Page table PPN shift amount */
 #define PTE_PPN_SHIFT       10

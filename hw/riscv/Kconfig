@@ -128,3 +128,20 @@ config XIANGSHAN_KUNMINGHU
     select RISCV_APLIC
     select RISCV_IMSIC
     select SERIAL_MM
+
+config ALLWINNER_D1
+    bool
+    default y
+    depends on RISCV64
+    select DEVICE_TREE
+    select RISCV_ACLINT
+    select SIFIVE_PLIC
+    select SERIAL_MM
+    select ALLWINNER_A10_PIT
+    select ALLWINNER_SUN8I_EMAC
+    select ALLWINNER_I2C
+    select ALLWINNER_WDT
+    select UNIMP
+    select USB_OHCI_SYSBUS
+    select USB_EHCI_SYSBUS
+    select SD
